@@ -154,7 +154,8 @@ async function exerciseGpsStartup(role, secure = true) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      textContent: "", hidden: true, style: {}, dataset: {}, addEventListener() {}, setAttribute() {},
+      textContent: "", value: "", hidden: true, style: {}, dataset: {}, addEventListener() {}, setAttribute() {},
+      querySelectorAll: () => [],
       classList: { add() {}, remove() {} }
     });
     return elements.get(id);
@@ -164,6 +165,7 @@ async function exerciseGpsStartup(role, secure = true) {
   let clearedWatch;
   let openedAudio = false;
   const uploads = [];
+  const gpsErrors = [];
   const pending = new Promise(() => {});
   const fixture = {
     isSecureContext: secure,
@@ -178,7 +180,7 @@ async function exerciseGpsStartup(role, secure = true) {
       querySelectorAll: () => [], addEventListener() {}
     },
     crypto: { getRandomValues: bytes => bytes.fill(1) },
-    console: { log() {}, warn() {}, error() {} },
+    console: { log() {}, warn(message, error) { if (message === "GPS display update failed:") gpsErrors.push(String(error)); }, error() {} },
     setTimeout() {}, setInterval() {}, clearInterval() {}
   };
   fixture.window = fixture;
@@ -191,7 +193,7 @@ async function exerciseGpsStartup(role, secure = true) {
     loadCorrections: async () => {},
     buildButtons() {},
     measureAzureClockOffset() {},
-    maybeUpdateTables: async () => {},
+    runCloudUploads: async () => {},
     updateDayPhase() {},
     shouldLookupOsm: () => false,
     shouldLookupHere: () => false,
@@ -214,10 +216,22 @@ async function exerciseGpsStartup(role, secure = true) {
   assert.match(element("mapStatus").textContent, /Map unavailable/, "Leaflet is missing from this fixture");
   onGpsError({ code: 1 });
   assert.match(element("gpsStatus").textContent, /permission denied/);
+  element("dayPhase").textContent = "Phase: Day";
+  element("weatherIcon").alt = "Clear";
   onFix({ timestamp: baseTime, coords: { latitude: 57.7, longitude: 11.9, accuracy: 10 } });
   assert.match(element("gpsStatus").textContent, /GPS active/);
   assert.match(element("location").innerHTML, /57\.7/);
   assert.equal(vm.runInContext("samplingTable[0].gpsTimestampMs", app), baseTime);
+  onFix({ timestamp: baseTime + 10_000, coords: { latitude: 57.702, longitude: 11.9, accuracy: 10 } });
+  assert.deepEqual(gpsErrors, []);
+  assert.match(element("speed").textContent, /Speed: [1-9]/, `${role} shows speed after movement`);
+  assert.match(element("totalDistance").textContent, /0\.2 km/, `${role} displays updated distance`);
+  assert.equal(vm.runInContext("positions.length", app), 2, `${role} updates the route`);
+  assert.ok(vm.runInContext("weatherDistances.Clear > 0 && phaseDistances.Day > 0", app));
+  vm.runInContext("lastTableUpdate = 0", app);
+  await app.maybeUpdateTables();
+  assert.match(element("weatherTable").innerHTML, /Clear/);
+  assert.match(element("phaseTable").innerHTML, /Day/);
   if (role === "Slave") {
     assert.equal(element("uploadNowButton").disabled, false, "Slave can upload after its first fix");
     await app.stopTesting();
