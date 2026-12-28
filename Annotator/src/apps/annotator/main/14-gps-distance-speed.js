@@ -10,6 +10,10 @@
 
       // Always store newest raw fix
       lastPos = { lat, lon, ts, accuracy };
+      setGpsStatus('GPS active. Location is being recorded.');
+      locEl.innerHTML = `Lat: ${lat}<br>Lon: ${lon}`;
+      nudge(locEl);
+      if (sessionRole === 'Slave' && !uploadsEnabled) checkUploadEligibility();
 
       // Only accumulate from previously accepted fix
       if (prevAcceptedPos) {
@@ -51,39 +55,7 @@
         lastAcceptedPos = { lat, lon, ts, accuracy };
       }
 
-      // Distance marker
-      const distKm = (totalDist / 1000).toFixed(2);
-      const labelHtml = `<div class="distance-label">${distKm} km</div>`;
-
-      if (!currentDistMarker) {
-        currentDistMarker = L.marker([lat, lon], {
-          icon: L.divIcon({
-            className: '',
-            html: labelHtml,
-            iconSize: [0, 0],
-            iconAnchor: [0, -10]
-          })
-        }).addTo(map);
-      } else {
-        currentDistMarker.setLatLng([lat, lon]);
-        currentDistMarker.setIcon(L.divIcon({
-          className: '',
-          html: labelHtml,
-          iconSize: [0, 0],
-          iconAnchor: [0, -10]
-        }));
-      }
-
-      // Map trace
       posCount++;
-      trackLine.addLatLng([lat, lon]);
-
-      if (positions.length === 0) {
-        map.setView([lat, lon], 15);
-      } else if (posCount % 20 === 0) {
-        map.fitBounds(trackLine.getBounds().pad(0.2));
-      }
-
       positions.push([lat, lon]);
 
       // Speed display: based on previous accepted point
@@ -118,9 +90,15 @@
         lastChartTs = Date.now();
       }
 
-      // Raw lat/lon
-      locEl.innerHTML = `Lat: ${lat}<br>Lon: ${lon}`;
-      nudge(locEl);
+      if (map && trackLine) {
+        try {
+          updateGpsMap(lat, lon);
+        } catch (err) {
+          showMapUnavailable(err);
+        }
+      }
+
+      if (sessionRole === 'Slave') return;
 
       const now = Date.now();
       if (now - lastPhaseUpdate > PHASE_THROTTLE) {
@@ -146,6 +124,40 @@
       if (map2) {
         map2.setView([lat, lon], 20);
         currentPosMarker2.setLatLng([lat, lon]);
+      }
+    }
+
+    function updateGpsMap(lat, lon) {
+      // Distance marker
+      const distKm = (totalDist / 1000).toFixed(2);
+      const labelHtml = `<div class="distance-label">${distKm} km</div>`;
+
+      if (!currentDistMarker) {
+        currentDistMarker = L.marker([lat, lon], {
+          icon: L.divIcon({
+            className: '',
+            html: labelHtml,
+            iconSize: [0, 0],
+            iconAnchor: [0, -10]
+          })
+        }).addTo(map);
+      } else {
+        currentDistMarker.setLatLng([lat, lon]);
+        currentDistMarker.setIcon(L.divIcon({
+          className: '',
+          html: labelHtml,
+          iconSize: [0, 0],
+          iconAnchor: [0, -10]
+        }));
+      }
+
+      // Map trace
+      trackLine.addLatLng([lat, lon]);
+
+      if (positions.length === 1) {
+        map.setView([lat, lon], 15);
+      } else if (posCount % 20 === 0) {
+        map.fitBounds(trackLine.getBounds().pad(0.2));
       }
     }
 

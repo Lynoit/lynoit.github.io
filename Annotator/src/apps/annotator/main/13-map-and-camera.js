@@ -1,3 +1,10 @@
+    function showMapUnavailable(error) {
+      const status = document.getElementById('mapStatus');
+      if (status.hidden) console.warn('Map unavailable:', error);
+      status.textContent = 'Map unavailable. GPS can still log your route.';
+      status.hidden = false;
+    }
+
     function initMap() {
       map = L.map('map', {
         zoomControl: false,

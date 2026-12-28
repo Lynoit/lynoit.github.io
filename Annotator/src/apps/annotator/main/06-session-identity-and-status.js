@@ -1,5 +1,5 @@
     function checkUploadEligibility() {
-      uploadsEnabled = (totalDist >= 100) || (logTable.length > 0); // totalDist is meters
+      uploadsEnabled = sessionRole === 'Slave' ? Boolean(lastPos) : totalDist >= 100 || logTable.length > 0;
       const btn = document.getElementById('uploadNowButton');
       if (btn) btn.disabled = !uploadsEnabled; // optional UX: grey out button until allowed
     }

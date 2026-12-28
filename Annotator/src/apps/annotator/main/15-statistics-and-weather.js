@@ -191,7 +191,19 @@
         btn.textContent = orig;
       }, 500);
     }
-    function showError(e) { locEl.textContent = 'Error: ' + e.message; speedEl.textContent = 'Speed: N/A'; }
+    function setGpsStatus(message) {
+      const status = document.getElementById('gpsStatus');
+      if (status.textContent !== message) status.textContent = message;
+    }
+
+    function showError(error) {
+      const message = error.code === 1 ? 'GPS permission denied. Allow location access in your browser and reload.'
+        : error.code === 2 ? 'GPS position unavailable. Check your device location settings.'
+        : error.code === 3 ? 'GPS timed out. Still waiting for a location fix…'
+        : error.message;
+      setGpsStatus(message);
+      speedEl.textContent = 'Speed: N/A';
+    }
     function getWeather(city) {
       fetch(`https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(window.AnnotatorConfig.weatherApiKey)}&q=${encodeURIComponent(city)}`)
       .then(r => r.json()).then(d => { const iconPath = d.current.condition.icon || ''; const iconUrl = iconPath.startsWith('//') ? 'https:' + iconPath : iconPath; iconEl.src = iconUrl; iconEl.alt = d.current.condition.text || 'weather'; tempEl.textContent = `Temp: ${d.current.temp_c}°C`; }).catch(err => { tempEl.textContent = 'Temp: N/A'; console.error('Weather error', err); });

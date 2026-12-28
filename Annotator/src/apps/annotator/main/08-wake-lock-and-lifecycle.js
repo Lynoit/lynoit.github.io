@@ -64,6 +64,8 @@
             .forEach(b => b && (b.disabled = true));
         } catch { }
 
+        if (lastPos && samplingTable.at(-1)?.gpsTimestampMs !== lastPos.ts) recordSample('');
+
         try { if (samplingIntervalId) clearInterval(samplingIntervalId); } catch { }
         try { if (dateTimeIntervalId) clearInterval(dateTimeIntervalId); } catch { }
         try { if (uploadAgoIntervalId) clearInterval(uploadAgoIntervalId); } catch { }
@@ -75,17 +77,23 @@
         } catch { }
 
         // Finalize whichever audio mode is active before building the ZIP.
-        setEndStep('endStepAudioStop', 'Finalizing audio recording', 'working');
-        updateEndSessionUi('Finalizing audio...', 'Closing the active microphone safely.', 5);
-        try { await stopVoiceControl({ dispose: true }); } catch (e) { console.warn(e); }
-        try { await stopContinuousAudioRecording(); } catch (e) { console.error('Final audio stop failed:', e); }
-        setEndStep('endStepAudioStop', 'Audio recording finalized', 'done');
-
-        const recordedVideo = await finishSessionVideo();
+        const videoFinalization = finishSessionVideo();
+        if (sessionRole === 'Master') {
+          setEndStep('endStepAudioStop', 'Finalizing audio recording', 'working');
+          updateEndSessionUi('Finalizing audio...', 'Closing the active microphone safely.', 5);
+          try { await stopVoiceControl({ dispose: true }); } catch (e) { console.warn(e); }
+          try { await stopContinuousAudioRecording(); } catch (e) { console.error('Final audio stop failed:', e); }
+          setEndStep('endStepAudioStop', 'Audio recording finalized', 'done');
+        } else {
+          setEndStep('endStepAudioStop', 'Audio is off in Slave mode', 'skip');
+        }
 
         try { await releaseWakeLock(); } catch { }
 
-        try { batteryEndText = await getBatteryStatusText(); } catch { }
+        void getBatteryStatusText().then(status => {
+          batteryEndText = status;
+          updateStatsTable();
+        }).catch(err => console.warn('Could not update final battery status:', err));
 
         try { displayLogTable(); } catch { }
         try { updateStatsTable(); } catch { }
@@ -98,18 +106,22 @@
 
         // Build one audio ZIP for the complete session. Opus is already compressed,
         // so STORE avoids wasting CPU/battery on recompression.
-        setEndStep('endStepAudioZip', 'Creating audio ZIP', 'working');
-        try {
-          const audioZip = await createAudioZipBlob();
-          finalAudioZipBlob = audioZip.blob;
-          if (audioZip.blob) {
-            setEndStep('endStepAudioZip', `Audio ZIP created (${audioZip.count} segments, ${(audioZip.blob.size / 1024 / 1024).toFixed(1)} MB)`, 'done');
-          } else {
-            setEndStep('endStepAudioZip', 'No continuous audio was recorded', 'skip');
+        if (sessionRole === 'Master') {
+          setEndStep('endStepAudioZip', 'Creating audio ZIP', 'working');
+          try {
+            const audioZip = await createAudioZipBlob();
+            finalAudioZipBlob = audioZip.blob;
+            if (audioZip.blob) {
+              setEndStep('endStepAudioZip', `Audio ZIP created (${audioZip.count} segments, ${(audioZip.blob.size / 1024 / 1024).toFixed(1)} MB)`, 'done');
+            } else {
+              setEndStep('endStepAudioZip', 'No continuous audio was recorded', 'skip');
+            }
+          } catch (e) {
+            console.error('Audio ZIP creation failed:', e);
+            setEndStep('endStepAudioZip', `Audio ZIP creation failed: ${e.message || e}`, 'error');
           }
-        } catch (e) {
-          console.error('Audio ZIP creation failed:', e);
-          setEndStep('endStepAudioZip', `Audio ZIP creation failed: ${e.message || e}`, 'error');
+        } else {
+          setEndStep('endStepAudioZip', 'No audio ZIP in Slave mode', 'skip');
         }
 
         await uploadInFlight;
@@ -147,7 +159,7 @@
           setEndStep('endStepDriveTrace', 'GPS trace upload failed', 'error');
         }
 
-        const videoUploadOk = await uploadSessionVideo(recordedVideo);
+        const videoUploadOk = await uploadSessionVideo(await videoFinalization);
 
         let audioUploadOk = true;
         if (finalAudioZipBlob) {
@@ -226,24 +238,12 @@
       }
     }
 
-    async function startApp() {
-      requestWakeLock();
-      void startSessionVideo();
+    function startApp() {
       document.body.dataset.sessionRole = sessionRole;
       document.getElementById('activeSessionMode').textContent = `${sessionRole} mode`;
-      if (sessionRole === 'Master') {
-        await ensureMotionAccess();
-        initAccelMonitorUi();
-      }
-
-      batteryStartText = await getBatteryStatusText();
-      updateStatsTable();
-
-      loadCorrections()
-        .then(() => console.log('Corrections loaded:', corrections))
-        .catch(err => console.warn('Corrections load failed:', err));
-      initMap();
-      //initMap2();
+      startGpsWatch();
+      void requestWakeLock();
+      void startSessionVideo();
       updateDateTime();
       dateTimeIntervalId = setInterval(updateDateTime, 1000);
       updateUploadAgo();
@@ -252,41 +252,63 @@
       // 🔹 one-time clock offset measurement vs Azure
       measureAzureClockOffset();
 
-      let lastSampleMeters = 0;
-      let lastSampleTimeMs = 0;
-
-      function shouldSampleNow() {
-        const movedMeters = totalDist - lastSampleMeters; // totalDist is in meters
-        const now = Date.now();
-        const timeGapOk = (now - lastSampleTimeMs) >= 10_000; // max 10 s gap
-        const distGapOk = movedMeters >= 25;                  // 25 m step
-
-        return distGapOk || timeGapOk;
+      void getBatteryStatusText().then(status => {
+        batteryStartText = status;
+        if (!sessionEnded) updateStatsTable();
+      }).catch(err => console.warn('Could not update session statistics:', err));
+      try {
+        initMap();
+      } catch (err) {
+        showMapUnavailable(err);
       }
 
-      samplingIntervalId = setInterval(() => {
-        if (!lastPos) return;
-        if (!shouldSampleNow()) return;
+      if (sessionRole === 'Slave') return;
+      void ensureMotionAccess().then(() => {
+        if (sessionEnded) stopMotionAccess();
+      });
+      initAccelMonitorUi();
+      loadCorrections().catch(err => console.warn('Corrections load failed:', err));
+      const configSelect = document.getElementById('buttonConfig');
+      configSelect.addEventListener('change', e => buildButtons(e.target.value));
+      buildButtons(configSelect.value);
+    }
 
+    function startGpsWatch() {
+      if (window.isSecureContext === false) {
+        showError({ message: 'GPS requires HTTPS on a phone or tablet. Open the secure app link.' });
+        return;
+      }
+      if (!navigator.geolocation) {
+        showError({ message: 'This browser does not provide location access.' });
+        return;
+      }
+
+      setGpsStatus('Waiting for GPS. Allow location access if prompted.');
+      let lastSampleMeters = 0;
+      let lastSampleTimeMs = 0;
+      function takeGpsSample() {
         recordSample('');
         lastSampleMeters = totalDist;
         lastSampleTimeMs = Date.now();
-      }, 2 * 1000); // check frequently; actual writes are gated
+      }
+      samplingIntervalId = setInterval(() => {
+        if (!lastPos || samplingTable.at(-1)?.gpsTimestampMs === lastPos.ts) return;
+        if (totalDist - lastSampleMeters >= 25 || Date.now() - lastSampleTimeMs >= 10_000) takeGpsSample();
+      }, 2_000);
 
-      geoWatchId = navigator.geolocation.watchPosition(showPosition, showError, {
+      geoWatchId = navigator.geolocation.watchPosition(pos => {
+        if (sessionEnded) return;
+        try {
+          showPosition(pos);
+        } catch (err) {
+          console.warn('GPS display update failed:', err);
+        }
+        if (!lastSampleTimeMs && lastPos) takeGpsSample();
+      }, showError, {
         enableHighAccuracy: true,
         maximumAge: 5000,
         timeout: 10000
       });
-
-      if (sessionRole === 'Slave') return;
-      const configSelect = document.getElementById('buttonConfig');
-      configSelect.addEventListener('change', e => {
-        // rebuild with the newly selected CSV
-        buildButtons(e.target.value);
-      });
-      // initial build
-      buildButtons(configSelect.value);
     }
 
     // ─────────────────────────────────────────────
