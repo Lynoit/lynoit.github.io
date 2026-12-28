@@ -145,3 +145,88 @@ assert.equal(videoUi.textContent, "Recording video (5 fps)");
 assert.equal(await (await video.finishSessionVideo()).text(), "video bytes");
 assert.equal(trackStops, 1, "Final chunk is read and camera is closed");
 console.log("PASS: shared-drive matching, Azure container selection and optional 5 fps video lifecycle verified using fixtures.");
+
+const manifest = JSON.parse(await readFile(join(root, "project.json"), "utf8"));
+const annotatorFiles = manifest.apps.find(app => app.name === "annotator").main;
+const annotatorBundle = (await Promise.all(annotatorFiles.map(file => readFile(join(root, file), "utf8")))).join("");
+
+async function exerciseGpsStartup(role, secure = true) {
+  const elements = new Map();
+  function element(id) {
+    if (!elements.has(id)) elements.set(id, {
+      textContent: "", hidden: true, style: {}, dataset: {}, addEventListener() {}, setAttribute() {},
+      classList: { add() {}, remove() {} }
+    });
+    return elements.get(id);
+  }
+  let onFix;
+  let onGpsError;
+  let clearedWatch;
+  let openedAudio = false;
+  const uploads = [];
+  const pending = new Promise(() => {});
+  const fixture = {
+    isSecureContext: secure,
+    AnnotatorConfig: {},
+    addEventListener() {},
+    navigator: { geolocation: {
+      watchPosition(fix, error) { onFix = fix; onGpsError = error; return 42; },
+      clearWatch(id) { clearedWatch = id; }
+    } },
+    document: {
+      body: element("body"), getElementById: element, querySelector: element,
+      querySelectorAll: () => [], addEventListener() {}
+    },
+    crypto: { getRandomValues: bytes => bytes.fill(1) },
+    console: { log() {}, warn() {}, error() {} },
+    setTimeout() {}, setInterval() {}, clearInterval() {}
+  };
+  fixture.window = fixture;
+  const app = vm.createContext(fixture);
+  vm.runInContext(annotatorBundle, app);
+  Object.assign(app, {
+    getBatteryStatusText: () => pending,
+    ensureMotionAccess: () => pending,
+    initAccelMonitorUi() {},
+    loadCorrections: async () => {},
+    buildButtons() {},
+    measureAzureClockOffset() {},
+    maybeUpdateTables: async () => {},
+    updateDayPhase() {},
+    shouldLookupOsm: () => false,
+    shouldLookupHere: () => false,
+    showEndSessionOverlay() {}, updateEndSessionUi() {}, setEndStep() {},
+    // Audio hooks must not run in Slave mode, even if a browser leaves them pending.
+    stopVoiceControl: () => { openedAudio = true; return pending; },
+    stopContinuousAudioRecording: () => { openedAudio = true; return pending; },
+    createAudioZipBlob: () => { openedAudio = true; return pending; },
+    uploadMinimalJsonToAzure: async () => { uploads.push("json"); },
+    uploadWorkbookToAzure: async () => { uploads.push("xlsx"); },
+    uploadDriveTrace: async () => { uploads.push("gps"); return true; }
+  });
+  vm.runInContext(`sessionRole = ${JSON.stringify(role)}; startApp();`, app);
+  if (!secure) {
+    assert.equal(onFix, undefined);
+    assert.match(element("gpsStatus").textContent, /requires HTTPS/);
+    return;
+  }
+  assert.equal(typeof onFix, "function", `${role} watches GPS with optional work pending`);
+  assert.match(element("mapStatus").textContent, /Map unavailable/, "Leaflet is missing from this fixture");
+  onGpsError({ code: 1 });
+  assert.match(element("gpsStatus").textContent, /permission denied/);
+  onFix({ timestamp: baseTime, coords: { latitude: 57.7, longitude: 11.9, accuracy: 10 } });
+  assert.match(element("gpsStatus").textContent, /GPS active/);
+  assert.match(element("location").innerHTML, /57\.7/);
+  assert.equal(vm.runInContext("samplingTable[0].gpsTimestampMs", app), baseTime);
+  if (role === "Slave") {
+    assert.equal(element("uploadNowButton").disabled, false, "Slave can upload after its first fix");
+    await app.stopTesting();
+    assert.equal(openedAudio, false);
+    assert.equal(clearedWatch, 42);
+    assert.deepEqual(uploads, ["json", "xlsx", "gps"]);
+  }
+}
+await exerciseGpsStartup("Master");
+await exerciseGpsStartup("Slave");
+await exerciseGpsStartup("Slave", false);
+console.log("PASS: Master and Slave GPS startup, permission feedback, and Slave shutdown/upload with a mocked browser.");
