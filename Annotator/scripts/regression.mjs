@@ -162,17 +162,33 @@ async function exerciseGpsStartup(role, secure = true) {
   }
   let onFix;
   let onGpsError;
+  let onRefreshFix;
+  let onRefreshError;
+  let refreshRequests = 0;
+  let gpsTick;
+  let fixtureNow = baseTime;
   let clearedWatch;
   let openedAudio = false;
   const uploads = [];
   const gpsErrors = [];
   const pending = new Promise(() => {});
+  class FixtureDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
+    static now() { return fixtureNow; }
+  }
   const fixture = {
+    Date: FixtureDate,
     isSecureContext: secure,
     AnnotatorConfig: {},
     addEventListener() {},
     navigator: { geolocation: {
       watchPosition(fix, error) { onFix = fix; onGpsError = error; return 42; },
+      getCurrentPosition(fix, error, options) {
+        assert.equal(options.maximumAge, 0, "Recovery requests a fresh location");
+        onRefreshFix = fix;
+        onRefreshError = error;
+        refreshRequests++;
+      },
       clearWatch(id) { clearedWatch = id; }
     } },
     document: {
@@ -181,7 +197,7 @@ async function exerciseGpsStartup(role, secure = true) {
     },
     crypto: { getRandomValues: bytes => bytes.fill(1) },
     console: { log() {}, warn(message, error) { if (message === "GPS display update failed:") gpsErrors.push(String(error)); }, error() {} },
-    setTimeout() {}, setInterval() {}, clearInterval() {}
+    setTimeout() {}, setInterval(fn, ms) { if (ms === 2_000) gpsTick = fn; }, clearInterval() {}
   };
   fixture.window = fixture;
   const app = vm.createContext(fixture);
@@ -216,22 +232,47 @@ async function exerciseGpsStartup(role, secure = true) {
   assert.match(element("mapStatus").textContent, /Map unavailable/, "Leaflet is missing from this fixture");
   onGpsError({ code: 1 });
   assert.match(element("gpsStatus").textContent, /permission denied/);
+  fixtureNow += 10_000;
+  gpsTick();
+  assert.equal(refreshRequests, 0, "Do not retry after permission was denied");
+  const firstTime = fixtureNow;
   element("dayPhase").textContent = "Phase: Day";
   element("weatherIcon").alt = "Clear";
-  onFix({ timestamp: baseTime, coords: { latitude: 57.7, longitude: 11.9, accuracy: 10 } });
+  onFix({ timestamp: firstTime, coords: { latitude: 57.7, longitude: 11.9, accuracy: 10 } });
   assert.match(element("gpsStatus").textContent, /GPS active/);
   assert.match(element("location").innerHTML, /57\.7/);
-  assert.equal(vm.runInContext("samplingTable[0].gpsTimestampMs", app), baseTime);
-  onFix({ timestamp: baseTime + 10_000, coords: { latitude: 57.702, longitude: 11.9, accuracy: 10 } });
+  assert.equal(vm.runInContext("samplingTable[0].gpsTimestampMs", app), firstTime);
+  fixtureNow += 4_000;
+  const walkFix = { timestamp: fixtureNow, coords: { latitude: 57.70008, longitude: 11.9, accuracy: 10 } };
+  onFix(walkFix);
   assert.deepEqual(gpsErrors, []);
   assert.match(element("speed").textContent, /Speed: [1-9]/, `${role} shows speed after movement`);
-  assert.match(element("totalDistance").textContent, /0\.2 km/, `${role} displays updated distance`);
+  assert.match(element("totalDistance").textContent, /8 m/, `${role} shows walking distance`);
   assert.equal(vm.runInContext("positions.length", app), 2, `${role} updates the route`);
   assert.ok(vm.runInContext("weatherDistances.Clear > 0 && phaseDistances.Day > 0", app));
   vm.runInContext("lastTableUpdate = 0", app);
   await app.maybeUpdateTables();
   assert.match(element("weatherTable").innerHTML, /Clear/);
   assert.match(element("phaseTable").innerHTML, /Day/);
+  fixtureNow += 10_000;
+  onFix(walkFix);
+  gpsTick();
+  assert.match(element("gpsStatus").textContent, /No recent GPS position/);
+  assert.match(element("gpsFixDetails").textContent, /10 s ago/);
+  assert.equal(refreshRequests, 1, `${role} requests a fresh fix when the watch stops advancing`);
+  gpsTick();
+  assert.equal(refreshRequests, 1, "Only one recovery request can be pending");
+  onRefreshFix({ timestamp: fixtureNow, coords: { latitude: 57.7002, longitude: 11.9, accuracy: 10 } });
+  assert.match(element("gpsStatus").textContent, /GPS active/);
+  assert.match(element("totalDistance").textContent, /22 m/);
+  assert.match(element("gpsFixDetails").textContent, /0 s ago/);
+  onFix(walkFix);
+  assert.equal(vm.runInContext("positions.length", app), 3, "Reject an older fix arriving after recovery");
+  fixtureNow += 10_000;
+  gpsTick();
+  onRefreshError({ code: 3 });
+  gpsTick();
+  assert.match(element("gpsStatus").textContent, /GPS timed out/, "Keep a timeout visible between attempts");
   if (role === "Slave") {
     assert.equal(element("uploadNowButton").disabled, false, "Slave can upload after its first fix");
     await app.stopTesting();
@@ -243,4 +284,4 @@ async function exerciseGpsStartup(role, secure = true) {
 await exerciseGpsStartup("Master");
 await exerciseGpsStartup("Slave");
 await exerciseGpsStartup("Slave", false);
-console.log("PASS: Master and Slave GPS startup, permission feedback, and Slave shutdown/upload with a mocked browser.");
+console.log("PASS: Master and Slave GPS startup, walking distance, stale watch recovery, and Slave shutdown/upload with a mocked browser.");
