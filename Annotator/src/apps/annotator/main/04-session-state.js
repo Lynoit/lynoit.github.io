@@ -33,6 +33,8 @@
     let roadTypes = new Set(), lastChartTs = 0, posCount = 0, lastCity = null;
     let lastCountry = null;
     let roadDistances = {};
+    const weatherDistances = {};
+    const phaseDistances = {};
     let currentDistMarker = null;
     let map2, circle2;
     let roadRedCounts = {};

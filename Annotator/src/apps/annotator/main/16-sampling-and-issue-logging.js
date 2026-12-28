@@ -128,12 +128,19 @@
 
       // ⑧ Map marker for this issue (numbered)
       const issueNumber = logTable.length;
-      const marker = L.marker([+lat, +lon], {
-        icon: L.divIcon({
-          className: 'issue-label',
-          html: `<strong>${issueNumber}</strong>`
-        })
-      }).addTo(map);
+      let marker = null;
+      if (map && Number.isFinite(+lat) && Number.isFinite(+lon)) {
+        try {
+          marker = L.marker([+lat, +lon], {
+            icon: L.divIcon({
+              className: 'issue-label',
+              html: `<strong>${issueNumber}</strong>`
+            })
+          }).addTo(map);
+        } catch (error) {
+          showMapUnavailable(error);
+        }
+      }
       issueMarkers.push(marker);
 
       // ⑨ Recompute KPI counts from the whole log (so deletions will also work)
@@ -290,18 +297,18 @@
       logTable.splice(index, 1);
 
       // 2) Remove matching marker if present
-      if (issueMarkers[index]) {
+      const [removedMarker] = issueMarkers.splice(index, 1);
+      if (removedMarker) {
         try {
-          map.removeLayer(issueMarkers[index]);
+          map.removeLayer(removedMarker);
         } catch (e) {
           console.warn('Failed to remove marker', e);
         }
-        issueMarkers.splice(index, 1);
       }
 
       // 3) Re-number marker labels so they match the new indices
       issueMarkers.forEach((marker, i) => {
-        marker.setIcon(L.divIcon({
+        marker?.setIcon(L.divIcon({
           className: 'issue-label',
           html: `<strong>${i + 1}</strong>`
         }));
