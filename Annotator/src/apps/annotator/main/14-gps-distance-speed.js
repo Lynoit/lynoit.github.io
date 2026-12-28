@@ -5,12 +5,14 @@
       let segDist = 0;
       let acceptedForDistance = false;
       const prevAcceptedPos = lastAcceptedPos;
+      const accuracyBad = accuracy != null && accuracy > 35;
 
       if (!startTime) startTime = ts;
 
       // Always store newest raw fix
       lastPos = { lat, lon, ts, accuracy };
-      setGpsStatus('GPS active. Location is being recorded.');
+      setGpsStatus(accuracyBad ? 'GPS active. Accuracy is too low to update distance.' : 'GPS active. Location is being recorded.');
+      updateGpsFixDetails(Date.now());
       locEl.innerHTML = `Lat: ${lat}<br>Lon: ${lon}`;
       nudge(locEl);
       if (sessionRole === 'Slave' && !uploadsEnabled) checkUploadEligibility();
@@ -24,7 +26,6 @@
         );
         const candidateSpeedKmh = dt > 0 ? (candidateDist / dt) * 3.6 : 0;
 
-        const accuracyBad = (accuracy != null && accuracy > 35);
         const tinyJitter = candidateDist < 1;
         const speedBad = candidateSpeedKmh > 250;
 
@@ -45,13 +46,10 @@
           weatherDistances[condition] = (weatherDistances[condition] || 0) + segDist;
         }
 
-        if (acceptedForDistance) {
-          maybeLogTestStart();
-        }
       }
 
       // initialize first accepted point, or advance accepted point after valid movement
-      if (!lastAcceptedPos || acceptedForDistance) {
+      if ((!lastAcceptedPos && !accuracyBad) || acceptedForDistance) {
         lastAcceptedPos = { lat, lon, ts, accuracy };
       }
 
@@ -77,11 +75,13 @@
 
         speedEl.textContent = `Speed: ${speedKmh.toFixed(1)} km/h`;
       } else {
+        lastSpeedKmh = 0;
         speedEl.textContent = 'Speed: 0.0 km/h';
       }
 
       // Distance display
-      distEl.textContent = `Distance: ${(totalDist / 1000).toFixed(1)} km`;
+      const displayDistance = totalDist < 1000 ? `${Math.floor(totalDist)} m` : `${(totalDist / 1000).toFixed(2)} km`;
+      distEl.textContent = `Distance: ${displayDistance}`;
       distEl.classList.add('updated');
       setTimeout(() => distEl.classList.remove('updated'), 500);
 
@@ -99,6 +99,7 @@
       }
 
       if (sessionRole === 'Slave') return;
+      if (acceptedForDistance) maybeLogTestStart();
 
       const now = Date.now();
       if (now - lastPhaseUpdate > PHASE_THROTTLE) {

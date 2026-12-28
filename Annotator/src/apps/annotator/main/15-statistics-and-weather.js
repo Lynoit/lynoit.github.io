@@ -196,6 +196,15 @@
       if (status.textContent !== message) status.textContent = message;
     }
 
+    function updateGpsFixDetails(now) {
+      if (!lastPos) return;
+      const age = Math.max(0, Math.floor((now - lastPos.ts) / 1000));
+      const accuracy = Number.isFinite(lastPos.accuracy) ? ` · Accuracy ±${Math.round(lastPos.accuracy)} m` : '';
+      const details = document.getElementById('gpsFixDetails');
+      details.textContent = `Last GPS fix: ${age} s ago${accuracy}`;
+      details.hidden = false;
+    }
+
     function showError(error) {
       const message = error.code === 1 ? 'GPS permission denied. Allow location access in your browser and reload.'
         : error.code === 2 ? 'GPS position unavailable. Check your device location settings.'

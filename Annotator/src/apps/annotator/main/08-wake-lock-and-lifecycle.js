@@ -284,6 +284,12 @@
       }
 
       setGpsStatus('Waiting for GPS. Allow location access if prompted.');
+      const staleAfterMs = 10_000;
+      const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 };
+      const watchStartedAt = Date.now();
+      let permissionDenied = false;
+      let refreshPending = false;
+      let lastRefreshAt = watchStartedAt;
       let lastSampleMeters = 0;
       let lastSampleTimeMs = 0;
       function takeGpsSample() {
@@ -291,24 +297,51 @@
         lastSampleMeters = totalDist;
         lastSampleTimeMs = Date.now();
       }
-      samplingIntervalId = setInterval(() => {
-        if (!lastPos || samplingTable.at(-1)?.gpsTimestampMs === lastPos.ts) return;
-        if (totalDist - lastSampleMeters >= 25 || Date.now() - lastSampleTimeMs >= 10_000) takeGpsSample();
-      }, 2_000);
-
-      geoWatchId = navigator.geolocation.watchPosition(pos => {
+      function onFix(pos) {
         if (sessionEnded) return;
+        if (!Number.isFinite(pos.timestamp) || pos.timestamp <= (lastPos?.ts ?? 0) ||
+            Date.now() - pos.timestamp >= staleAfterMs) return;
+        permissionDenied = false;
         try {
           showPosition(pos);
         } catch (err) {
           console.warn('GPS display update failed:', err);
         }
         if (!lastSampleTimeMs && lastPos) takeGpsSample();
-      }, showError, {
-        enableHighAccuracy: true,
-        maximumAge: 5000,
-        timeout: 10000
-      });
+      }
+
+      function onWatchError(error) {
+        if (sessionEnded) return;
+        if (error.code === 1) permissionDenied = true;
+        if (permissionDenied && error.code !== 1) return;
+        if (error.code === 1 || !lastPos || Date.now() - lastPos.ts >= staleAfterMs) showError(error);
+      }
+
+      function refreshGpsWhenStale(now) {
+        if (permissionDenied || document.hidden || now - (lastPos?.ts ?? watchStartedAt) < staleAfterMs) return;
+        if (lastPos) speedEl.textContent = 'Speed: N/A';
+        if (refreshPending || now - lastRefreshAt < staleAfterMs) return;
+        setGpsStatus(lastPos ? 'No recent GPS position. Requesting a fresh fix…' : 'Still waiting for GPS. Requesting a fresh fix…');
+        refreshPending = true;
+        lastRefreshAt = now;
+        navigator.geolocation.getCurrentPosition(pos => {
+          refreshPending = false;
+          onFix(pos);
+        }, error => {
+          refreshPending = false;
+          onWatchError(error);
+        }, options);
+      }
+
+      geoWatchId = navigator.geolocation.watchPosition(onFix, onWatchError, options);
+      samplingIntervalId = setInterval(() => {
+        if (sessionEnded) return;
+        const now = Date.now();
+        updateGpsFixDetails(now);
+        refreshGpsWhenStale(now);
+        if (!lastPos || samplingTable.at(-1)?.gpsTimestampMs === lastPos.ts) return;
+        if (totalDist - lastSampleMeters >= 25 || now - lastSampleTimeMs >= 10_000) takeGpsSample();
+      }, 2_000);
     }
 
     // ─────────────────────────────────────────────
