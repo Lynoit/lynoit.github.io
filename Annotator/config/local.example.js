@@ -14,7 +14,7 @@ window.ANNOTATOR_LOCAL_CONFIG = {
   hereApiKey: "",
   weatherApiKey: "",
   // Use null until configured; blank strings are not valid credentials.
-  viewerPassword: null,
+  viewerPassword: "workpackage",
   deleteUsername: null,
   deletePassword: null
 };
