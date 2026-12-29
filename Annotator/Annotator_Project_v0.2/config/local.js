@@ -5,9 +5,9 @@ window.ANNOTATOR_LOCAL_CONFIG = {
   blobAccount: "baxlynannotator",
   sessionBlobContainer: "csv",
   // Full SAS URL for the new container.
-  annotatorSasUrl: "https://baxlynannotator.blob.core.windows.net/?sv=2026-02-06&ss=bfqt&srt=sco&sp=rwdlacupiytfx&se=2026-12-28T20:47:34Z&st=2026-12-28T12:32:21Z&spr=https&sig=0T65Wx%2FuY8G4OYNKu%2FhMgi%2B76PEkna4j4ruBBf7qKh4%3D",
+  annotatorSasUrl: "https://baxlynannotator.blob.core.windows.net/?sv=2026-02-06&ss=bfqt&srt=sco&sp=rwdlacupiytfx&se=2029-12-29T19:10:02Z&st=2026-12-29T10:55:02Z&spr=https&sig=5%2BF8JF8ig2%2FBIpiT4TLbsdcORIXPIxYMvOms32H%2FXAE%3D",
   // Query string only, without the leading question mark.
-  viewerSasToken: "sv=2026-02-06&ss=bfqt&srt=sco&sp=rwdlacupiytfx&se=2026-12-28T20:47:34Z&st=2026-12-28T12:32:21Z&spr=https&sig=0T65Wx%2FuY8G4OYNKu%2FhMgi%2B76PEkna4j4ruBBf7qKh4%3D",
+  viewerSasToken: "sv=2026-02-06&ss=bfqt&srt=sco&sp=rwdlacupiytfx&se=2029-12-29T19:10:02Z&st=2026-12-29T10:55:02Z&spr=https&sig=5%2BF8JF8ig2%2FBIpiT4TLbsdcORIXPIxYMvOms32H%2FXAE%3D",
   driveMatch: { maxGapMinutes: 3, maxSeparationMeters: 300, minSharedKilometers: 3 },
   speechKey: "",
   speechRegion: "northeurope",
