@@ -1,1 +1,0 @@
-window.ANNOTATOR_LOCAL_CONFIG = {};
